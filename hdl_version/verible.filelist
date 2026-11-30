@@ -1,4 +1,5 @@
 rtl/pkg/dsp_pkg.sv
+rtl/sample_rom.sv
 rtl/sample_buffer.sv
 rtl/hann_window.sv
 rtl/fft.sv

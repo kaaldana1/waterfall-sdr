@@ -11,7 +11,7 @@ lint:
 
 sim:
 	mkdir -p $(BUILD)
-	iverilog -g2012 -Irtl/pkg -o $(BUILD)/$(TB).vvp $(RTL) tb/$(TB).sv
+	iverilog -g2012 -Irtl/pkg -I../output -o $(BUILD)/$(TB).vvp $(RTL) tb/$(TB).sv
 	cd $(BUILD) && vvp $(TB).vvp
 
 clean:
