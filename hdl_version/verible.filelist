@@ -1,0 +1,6 @@
+rtl/pkg/dsp_pkg.sv
+rtl/sample_buffer.sv
+rtl/hann_window.sv
+rtl/fft.sv
+rtl/power_spectrum.sv
+tb/tb_smoke.sv

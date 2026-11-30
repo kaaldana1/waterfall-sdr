@@ -1,0 +1,8 @@
+# Add to the Quartus project (quartus/*.qsf):
+#   set_global_assignment -name QIP_FILE ../hdl_version.qip
+# Paths are relative to this .qip, so the folder can live anywhere on the Lenovo.
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) "rtl/pkg/dsp_pkg.sv"]
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) "rtl/sample_buffer.sv"]
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) "rtl/hann_window.sv"]
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) "rtl/fft.sv"]
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) "rtl/power_spectrum.sv"]
