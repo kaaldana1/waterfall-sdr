@@ -13,12 +13,18 @@
 #include <complex.h>
 #include <stdbool.h>
 #include <unistd.h>
+#include <sys/stat.h>
+#include <errno.h>
 
 /*
 ==================================================
 Frequency resolution of an FFT
 ==================================================
 */
+#ifndef OUTPUT_DIR
+#define OUTPUT_DIR "output" /* CMake sets this to <repo root>/output */
+#endif
+
 #define GUI_WINDOW_TITLE "waterfall_sdr"
 #define GUI_WINDOW_WIDTH 800 
 #define GUI_WINDOW_HEIGHT 100
@@ -166,14 +172,23 @@ int running = 1;
 void print_waterfall_info(DevConfig *);
 void *p_read_routine(void *);
 void *p_consumer_dsp_routine(void *);
+void *p_consumer_to_mif_routine(void *);
+
+int init_mif(int fft_points, int waterfall_rows);
+int end_mif();
+volatile int mif_index = 0;
+FILE *mif_file = NULL;
+FILE *hex_file = NULL;
+int mif_depth = 0;
+int mif_rows = 0;
 
 int dev_open(DevTarget *);
 int dev_configure(rtlsdr_dev_t *, int sample_rate, int center_freq, int tuner_gain_mode, int tuner_gain);
 int DSP(USBBlock *, DevTarget *, DSPProducts *);
-double complex DSP_iq_to_complex(uint8_t I_sample, uint8_t Q_sample);
 int DSP_FFT_in_place(double complex *x, int fft_size, int sign);
 int DSP_reverse_bit(int i, int bits);
 int DSP_hann_window(double complex *x, int fft_size);
+double complex DSP_iq_to_complex(uint8_t I_sample, uint8_t Q_sample);
 double DSP_calculate_power(double complex dft_coeff);
 DSPProducts *gui_sdl_get_products();
 
@@ -184,6 +199,8 @@ int gui_sdl_render_row(GUI_SDL *g, DevConfig *config, uint32_t *rgba_buffer_per_
 int gui_sdl_destroy(GUI_SDL *g);
 int gui_sdl_init(GUI_SDL *g, DevConfig *config);
 int gui_sdl_waterfall(GUI_SDL *g, DevConfig *config);
+
+bool get_sample_mode = false;
 
 int main(int argc, char **argv)
 {
@@ -202,6 +219,7 @@ int main(int argc, char **argv)
 	{
 
 		if (strcmp(argv[i], "--sample-rate") == 0 && i + 1 < argc) { i++; config.sample_rate = atoi(argv[i]); }
+		else if (strcmp(argv[i], "--get-samples") == 0 && i + 1 < argc) { i++; get_sample_mode = true; mif_rows = atoi(argv[i]); } 
 		else if (strcmp(argv[i], "--center-freq") == 0 && i + 1 < argc) { i++; config.center_freq = atoi(argv[i]); }
 		else if (strcmp(argv[i], "--tuner-gain-mode") == 0 && i + 1 < argc) { i++; config.tuner_gain_mode = atoi(argv[i]); }
 		else if (strcmp(argv[i], "--tuner-gain") == 0 && i + 1 < argc) { i++; config.tuner_gain = atoi(argv[i]); }
@@ -274,12 +292,17 @@ int main(int argc, char **argv)
 	sem_init(&p_sem_dsp_rb_full, 0, 0);
 	sem_init(&p_sem_dsp_rb_empty, 0, rb_capacity - 1);
 	if (pthread_create(&p_producer_read, NULL, &p_read_routine, &dev) != 0) { printf("Failed to create producer thread\n"); goto cleanup; }
-	if (pthread_create(&p_consumer_dsp, NULL, &p_consumer_dsp_routine, &dev) != 0) { printf("Failed to create consumer dsp thread\n"); goto cleanup; }
+	if (get_sample_mode && init_mif(config.fft_size, mif_rows) != 0) { goto cleanup; }
+	void *(*which_consume_routine)(void *) = (get_sample_mode) ? &p_consumer_to_mif_routine: &p_consumer_dsp_routine;
+	if (pthread_create(&p_consumer_dsp, NULL, which_consume_routine, &dev) != 0) { printf("Failed to create consumer dsp thread\n"); goto cleanup; }
 	
+	if (!get_sample_mode)
+	{
 	GUI_SDL gui;
 	r = gui_sdl_init(&gui, &config);
 	if (r < 0) { return r; }
 	r = gui_sdl_waterfall(&gui, &config);
+	}
 
 	pthread_join(p_producer_read, NULL);
 	pthread_join(p_consumer_dsp, NULL);
@@ -402,6 +425,37 @@ static inline void *rb_dequeue(void **rb, int *head, const int tail)
 	return block;
 }
 
+int init_mif(int fft_points, int waterfall_rows)
+{
+    if (mif_file == NULL) 
+	{
+		if (mkdir(OUTPUT_DIR, 0755) != 0 && errno != EEXIST) { perror("Creating " OUTPUT_DIR); return 1; }
+		mif_file = fopen(OUTPUT_DIR "/memory.mif", "w");
+		hex_file = fopen(OUTPUT_DIR "/memory.hex", "w");
+		if (mif_file == NULL || hex_file == NULL) { perror("Opening memory.mif/memory.hex"); return 1; }
+    }
+
+	mif_depth = fft_points * waterfall_rows;
+	if (mif_depth <= 0) { fprintf(stderr, "--get-samples needs a row count > 0\n"); return 1; }
+
+    fprintf(mif_file, "WIDTH=16;\nDEPTH=%i;\n\n", mif_depth);
+    fprintf(mif_file, "ADDRESS_RADIX=HEX;\nDATA_RADIX=HEX;\n\n");
+    fprintf(mif_file, "CONTENT BEGIN\n");
+    return 0;
+}
+
+int end_mif()
+{
+    fprintf(mif_file, "END;\n");
+
+    if (fclose(mif_file) == EOF || fclose(hex_file) == EOF) {
+        perror("Writing memory.mif/memory.hex");
+        return 1;
+    }
+    return 0;
+}
+
+
 void *p_read_routine(void *dev)
 {
 	printf("Reading...\n");
@@ -448,6 +502,54 @@ void *p_read_routine(void *dev)
 		sem_post(&p_sem_usb_rb_full); /* filled queue + 1*/
 	}
 	return NULL;
+}
+
+void *p_consumer_to_mif_routine(void *device)
+{
+	while(1)
+	{
+		sem_wait(&p_sem_usb_rb_full);
+		pthread_mutex_lock(&p_mutex_usb_rb_filled);
+		USBBlock *block = (USBBlock*)rb_dequeue((void**)usb_rb_filled, &usb_rb_filled_head, usb_rb_filled_tail);
+		pthread_mutex_unlock(&p_mutex_usb_rb_filled); 
+
+		if (block == NULL) { printf("nullptr \n"); sem_post(&p_sem_usb_rb_full); continue; }
+		
+		/* one 16-bit word per complex sample: {I[7:0], Q[7:0]} */
+		for (int i = 0; i + 1 < block->usb_n_samples && mif_index < mif_depth; i += 2)
+		{
+			uint8_t I_raw = block->usb_samples_buffer[i];
+			uint8_t Q_raw = block->usb_samples_buffer[i + 1];
+			// rtl sdr stores sample values as value + 128
+			// 0 -> 0x80
+			// +127 -> 0xFF
+			// -128 -> 0x00
+
+			// value   offset-binary   two's comp
+			// -128    0000 0000       1000 0000
+			// -1      0111 1111       1111 1111
+			// 	0      1000 0000       0000 0000
+			// +127    1111 1111       0111 1111
+
+			uint16_t packed_IQ = ((uint16_t)(uint8_t)(I_raw ^ 0x80) << 8) | (uint8_t)(Q_raw ^ 0x80);
+			fprintf(mif_file, "    %X : %04X;\n", mif_index, packed_IQ);
+			fprintf(hex_file, "%04X\n", packed_IQ);
+			mif_index++;
+		}
+
+		if (mif_index >= mif_depth)
+		{
+			int r = end_mif();
+			printf("Wrote %d samples to " OUTPUT_DIR "/memory.mif and memory.hex\n", mif_depth);
+			exit(r);
+		}
+
+		pthread_mutex_lock(&p_mutex_usb_rb_free);
+		int r = rb_enqueue((void**)usb_rb_free, usb_rb_free_head, &usb_rb_free_tail, (void*)block);
+		pthread_mutex_unlock(&p_mutex_usb_rb_free);
+		if (r >= 0) sem_post(&p_sem_usb_rb_empty); /* free queue + 1 */
+
+	}
 }
 
 void *p_consumer_dsp_routine(void *device)
@@ -568,9 +670,7 @@ int DSP(USBBlock *usb_block, DevTarget *dev, DSPProducts *products)
 			products->min_db_per_frame[ffts_count] = MIN(products->min_db_per_frame[ffts_count], products->decibels[start + i]);
 			products->max_db_per_frame[ffts_count] = MAX(products->max_db_per_frame[ffts_count], products->decibels[start + i]);
 		}
-
 	}
-
 
 	return 0;
 }
@@ -601,7 +701,7 @@ double complex DSP_iq_to_complex(uint8_t I_sample, uint8_t Q_sample)
 {
 	double I0 = ((double)I_sample - 127.5); 
 	double Q0 = ((double)Q_sample - 127.5);
-	return ((double)I_sample + I*(double)Q_sample);
+	return (I0 + I*Q0);
 }
 
 
