@@ -176,8 +176,9 @@ void *p_consumer_to_mif_routine(void *);
 
 int init_mif(int fft_points, int waterfall_rows);
 int end_mif();
+int generate_hann_mif(int fft_points);
 volatile int mif_index = 0;
-FILE *mif_file = NULL;
+FILE *mif_sample_file = NULL;
 FILE *hex_file = NULL;
 int mif_depth = 0;
 int mif_rows = 0;
@@ -427,20 +428,22 @@ static inline void *rb_dequeue(void **rb, int *head, const int tail)
 
 int init_mif(int fft_points, int waterfall_rows)
 {
-    if (mif_file == NULL) 
+    if (mif_sample_file == NULL) 
 	{
 		if (mkdir(OUTPUT_DIR, 0755) != 0 && errno != EEXIST) { perror("Creating " OUTPUT_DIR); return 1; }
-		mif_file = fopen(OUTPUT_DIR "/memory.mif", "w");
+		mif_sample_file = fopen(OUTPUT_DIR "/memory.mif", "w");
 		hex_file = fopen(OUTPUT_DIR "/memory.hex", "w");
-		if (mif_file == NULL || hex_file == NULL) { perror("Opening memory.mif/memory.hex"); return 1; }
+		if (mif_sample_file == NULL || hex_file == NULL) { perror("Opening memory.mif/memory.hex"); return 1; }
     }
 
 	mif_depth = fft_points * waterfall_rows;
 	if (mif_depth <= 0) { fprintf(stderr, "--get-samples needs a row count > 0\n"); return 1; }
 
-    fprintf(mif_file, "WIDTH=16;\nDEPTH=%i;\n\n", mif_depth);
-    fprintf(mif_file, "ADDRESS_RADIX=HEX;\nDATA_RADIX=HEX;\n\n");
-    fprintf(mif_file, "CONTENT BEGIN\n");
+    fprintf(mif_sample_file, "WIDTH=16;\nDEPTH=%i;\n\n", mif_depth);
+    fprintf(mif_sample_file, "ADDRESS_RADIX=HEX;\nDATA_RADIX=HEX;\n\n");
+    fprintf(mif_sample_file, "CONTENT BEGIN\n");
+
+	if (generate_hann_mif(fft_points) != 0) { return 1; }
 
 	/* shared config for hdl_version: dsp_pkg.sv and sample_rom.sv include this */
 	FILE *cfg_file = fopen(OUTPUT_DIR "/sample_cfg.svh", "w");
@@ -452,7 +455,9 @@ int init_mif(int fft_points, int waterfall_rows)
 	fprintf(cfg_file, "`define SAMPLE_DEPTH %i\n", mif_depth);
 	fprintf(cfg_file, "`define SAMPLE_DATA_WIDTH 16\n");
 	fprintf(cfg_file, "`define SAMPLE_MIF_FILE \"" OUTPUT_DIR "/memory.mif\"\n");
-	fprintf(cfg_file, "`define SAMPLE_HEX_FILE \"" OUTPUT_DIR "/memory.hex\"\n\n");
+	fprintf(cfg_file, "`define SAMPLE_HEX_FILE \"" OUTPUT_DIR "/memory.hex\"\n");
+	fprintf(cfg_file, "`define SAMPLE_HANN_MIF_FILE \"" OUTPUT_DIR "/hann.mif\"\n");
+	fprintf(cfg_file, "`define SAMPLE_HANN_HEX_FILE \"" OUTPUT_DIR "/hann.hex\"\n\n");
 	fprintf(cfg_file, "`endif\n");
 	if (fclose(cfg_file) == EOF) { perror("Writing sample_cfg.svh"); return 1; }
     return 0;
@@ -460,15 +465,38 @@ int init_mif(int fft_points, int waterfall_rows)
 
 int end_mif()
 {
-    fprintf(mif_file, "END;\n");
+    fprintf(mif_sample_file, "END;\n");
 
-    if (fclose(mif_file) == EOF || fclose(hex_file) == EOF) {
+    if (fclose(mif_sample_file) == EOF || fclose(hex_file) == EOF) {
         perror("Writing memory.mif/memory.hex");
         return 1;
     }
     return 0;
 }
 
+int generate_hann_mif(int fft_points)
+{
+	FILE *hann_mif_file = fopen(OUTPUT_DIR "/hann.mif", "w");
+	FILE *hann_hex_file = fopen(OUTPUT_DIR "/hann.hex", "w");
+	if (hann_mif_file == NULL || hann_hex_file == NULL) { perror("Opening hann.mif/hann.hex"); return 1; }
+
+	fprintf(hann_mif_file, "WIDTH=16;\nDEPTH=%i;\n\n", fft_points);
+	fprintf(hann_mif_file, "ADDRESS_RADIX=HEX;\nDATA_RADIX=HEX;\n\n");
+	fprintf(hann_mif_file, "CONTENT BEGIN\n");
+
+	// same window as DSP_hann_window but its scaled to unsigned Q0.16: round(w[n] * 65535) 
+	for (int n = 0; n < fft_points; n++)
+	{
+		double window = 0.5 * (1.0 - cos((2.0 * M_PI * n) / (fft_points - 1)));
+		uint16_t hann_q16 = (uint16_t)round(window * 65535.0);
+		fprintf(hann_mif_file, "    %X : %04X;\n", n, hann_q16);
+		fprintf(hann_hex_file, "%04X\n", hann_q16);
+	}
+
+	fprintf(hann_mif_file, "END;\n");
+	if (fclose(hann_mif_file) == EOF || fclose(hann_hex_file) == EOF) { perror("Writing hann.mif/hann.hex"); return 1; }
+	return 0;
+}
 
 void *p_read_routine(void *dev)
 {
@@ -546,7 +574,7 @@ void *p_consumer_to_mif_routine(void *device)
 			// +127    1111 1111       0111 1111
 
 			uint16_t packed_IQ = ((uint16_t)(uint8_t)(I_raw ^ 0x80) << 8) | (uint8_t)(Q_raw ^ 0x80);
-			fprintf(mif_file, "    %X : %04X;\n", mif_index, packed_IQ);
+			fprintf(mif_sample_file, "    %X : %04X;\n", mif_index, packed_IQ);
 			fprintf(hex_file, "%04X\n", packed_IQ);
 			mif_index++;
 		}
@@ -661,6 +689,7 @@ int DSP(USBBlock *usb_block, DevTarget *dev, DSPProducts *products)
 	}
 
 	int ffts_count_per_usb_block = usb_n_complex / fft_size;
+	if (get_sample_mode) { return 0; }
 
 	for (int ffts_count = 0; ffts_count < ffts_count_per_usb_block; ffts_count++)
 	{
