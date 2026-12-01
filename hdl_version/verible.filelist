@@ -1,7 +1,10 @@
 rtl/pkg/dsp_pkg.sv
 rtl/sample_rom.sv
 rtl/sample_buffer.sv
-rtl/hann_window.sv
+lib/rtl_lib/rtl_lib/bit_reversal.sv
+rtl/hann_rom.sv
+rtl/work_ram.sv
+rtl/loader.sv
 rtl/fft.sv
 rtl/power_spectrum.sv
 tb/tb_smoke.sv

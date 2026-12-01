@@ -9,13 +9,13 @@
 module sample_rom
   import dsp_pkg::*; (
     input  logic clk,
-    input  logic [SampleAddrW-1:0] addr,
+    input  logic [SampleAddrW-1:0] address,
     output logic [SampleWordW-1:0] data
 );
   logic [SampleWordW-1:0] mem[SampleDepth];
 
   initial $readmemh(`SAMPLE_HEX_FILE, mem);
 
-  always_ff @(posedge clk) data <= mem[addr];
+  always_ff @(posedge clk) data <= mem[address];
 
 endmodule : sample_rom
