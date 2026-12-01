@@ -176,10 +176,13 @@ void *p_consumer_to_mif_routine(void *);
 
 int init_mif(int fft_points, int waterfall_rows);
 int end_mif();
-int generate_hann_mif(int fft_points);
+uint16_t hann_window_packed_IQ(uint16_t packed_IQ, int n, int fft_points);
 volatile int mif_index = 0;
 FILE *mif_sample_file = NULL;
 FILE *hex_file = NULL;
+FILE *hann_mif_file = NULL;
+FILE *hann_hex_file = NULL;
+int mif_fft_points = 0;
 int mif_depth = 0;
 int mif_rows = 0;
 
@@ -434,8 +437,12 @@ int init_mif(int fft_points, int waterfall_rows)
 		mif_sample_file = fopen(OUTPUT_DIR "/memory.mif", "w");
 		hex_file = fopen(OUTPUT_DIR "/memory.hex", "w");
 		if (mif_sample_file == NULL || hex_file == NULL) { perror("Opening memory.mif/memory.hex"); return 1; }
+		hann_mif_file = fopen(OUTPUT_DIR "/hann.mif", "w");
+		hann_hex_file = fopen(OUTPUT_DIR "/hann.hex", "w");
+		if (hann_mif_file == NULL || hann_hex_file == NULL) { perror("Opening hann.mif/hann.hex"); return 1; }
     }
 
+	mif_fft_points = fft_points;
 	mif_depth = fft_points * waterfall_rows;
 	if (mif_depth <= 0) { fprintf(stderr, "--get-samples needs a row count > 0\n"); return 1; }
 
@@ -443,7 +450,9 @@ int init_mif(int fft_points, int waterfall_rows)
     fprintf(mif_sample_file, "ADDRESS_RADIX=HEX;\nDATA_RADIX=HEX;\n\n");
     fprintf(mif_sample_file, "CONTENT BEGIN\n");
 
-	if (generate_hann_mif(fft_points) != 0) { return 1; }
+	fprintf(hann_mif_file, "WIDTH=16;\nDEPTH=%i;\n\n", mif_depth);
+	fprintf(hann_mif_file, "ADDRESS_RADIX=HEX;\nDATA_RADIX=HEX;\n\n");
+	fprintf(hann_mif_file, "CONTENT BEGIN\n");
 
 	/* shared config for hdl_version: dsp_pkg.sv and sample_rom.sv include this */
 	FILE *cfg_file = fopen(OUTPUT_DIR "/sample_cfg.svh", "w");
@@ -466,36 +475,24 @@ int init_mif(int fft_points, int waterfall_rows)
 int end_mif()
 {
     fprintf(mif_sample_file, "END;\n");
+	fprintf(hann_mif_file, "END;\n");
 
     if (fclose(mif_sample_file) == EOF || fclose(hex_file) == EOF) {
         perror("Writing memory.mif/memory.hex");
         return 1;
     }
+	if (fclose(hann_mif_file) == EOF || fclose(hann_hex_file) == EOF) { perror("Writing hann.mif/hann.hex"); return 1; }
     return 0;
 }
 
-int generate_hann_mif(int fft_points)
+/* same window as DSP_hann_window, applied to the two's complement I and Q of one packed word.
+   w[n] <= 1, so the windowed I and Q still fit in 8 bits each */
+uint16_t hann_window_packed_IQ(uint16_t packed_IQ, int n, int fft_points)
 {
-	FILE *hann_mif_file = fopen(OUTPUT_DIR "/hann.mif", "w");
-	FILE *hann_hex_file = fopen(OUTPUT_DIR "/hann.hex", "w");
-	if (hann_mif_file == NULL || hann_hex_file == NULL) { perror("Opening hann.mif/hann.hex"); return 1; }
-
-	fprintf(hann_mif_file, "WIDTH=16;\nDEPTH=%i;\n\n", fft_points);
-	fprintf(hann_mif_file, "ADDRESS_RADIX=HEX;\nDATA_RADIX=HEX;\n\n");
-	fprintf(hann_mif_file, "CONTENT BEGIN\n");
-
-	// same window as DSP_hann_window but its scaled to unsigned Q0.16: round(w[n] * 65535) 
-	for (int n = 0; n < fft_points; n++)
-	{
-		double window = 0.5 * (1.0 - cos((2.0 * M_PI * n) / (fft_points - 1)));
-		uint16_t hann_q16 = (uint16_t)round(window * 65535.0);
-		fprintf(hann_mif_file, "    %X : %04X;\n", n, hann_q16);
-		fprintf(hann_hex_file, "%04X\n", hann_q16);
-	}
-
-	fprintf(hann_mif_file, "END;\n");
-	if (fclose(hann_mif_file) == EOF || fclose(hann_hex_file) == EOF) { perror("Writing hann.mif/hann.hex"); return 1; }
-	return 0;
+	double window = 0.5 * (1.0 - cos((2.0 * M_PI * n) / (fft_points - 1)));
+	int8_t I_windowed = (int8_t)round((int8_t)(packed_IQ >> 8) * window);
+	int8_t Q_windowed = (int8_t)round((int8_t)(packed_IQ & 0xFF) * window);
+	return ((uint16_t)(uint8_t)I_windowed << 8) | (uint8_t)Q_windowed;
 }
 
 void *p_read_routine(void *dev)
@@ -576,13 +573,18 @@ void *p_consumer_to_mif_routine(void *device)
 			uint16_t packed_IQ = ((uint16_t)(uint8_t)(I_raw ^ 0x80) << 8) | (uint8_t)(Q_raw ^ 0x80);
 			fprintf(mif_sample_file, "    %X : %04X;\n", mif_index, packed_IQ);
 			fprintf(hex_file, "%04X\n", packed_IQ);
+
+			/* n = mif_index % fft_points: the window restarts every FFT frame */
+			uint16_t hann_IQ = hann_window_packed_IQ(packed_IQ, mif_index % mif_fft_points, mif_fft_points);
+			fprintf(hann_mif_file, "    %X : %04X;\n", mif_index, hann_IQ);
+			fprintf(hann_hex_file, "%04X\n", hann_IQ);
 			mif_index++;
 		}
 
 		if (mif_index >= mif_depth)
 		{
 			int r = end_mif();
-			printf("Wrote %d samples to " OUTPUT_DIR "/memory.mif and memory.hex\n", mif_depth);
+			printf("Wrote %d samples to " OUTPUT_DIR "/memory.mif, memory.hex, hann.mif and hann.hex\n", mif_depth);
 			exit(r);
 		}
 
