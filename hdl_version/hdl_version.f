@@ -4,10 +4,12 @@
 +incdir+../output
 rtl/pkg/dsp_pkg.sv
 rtl/sample_rom.sv
-rtl/sample_buffer.sv
 lib/rtl_lib/rtl_lib/bit_reversal.sv
 rtl/hann_rom.sv
-rtl/work_ram.sv
+rtl/dual_port_ram.sv
 rtl/loader.sv
-rtl/fft.sv
+rtl/fft_twiddle.sv
+rtl/fft_radix_2.sv
+rtl/fft_controller.sv
 rtl/power_spectrum.sv
+rtl/top.sv

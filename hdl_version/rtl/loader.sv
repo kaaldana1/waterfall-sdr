@@ -13,8 +13,11 @@ the existing C software
 module loader (
     input rst,
     input logic clk, 
-    input logic rom_loaded,
-    output logic [7:0] data_out
+    // write port into the ram that top instantiates
+    output logic [$clog2(`SAMPLE_DEPTH)-1:0] ram_address,
+    output logic [`SAMPLE_DATA_WIDTH-1:0] ram_data,
+    output logic ram_write_enable,
+    output logic done // high once the last word is written, stays high until rst
 );
 
     reg [`SAMPLE_DATA_WIDTH-1:0] sample_buffer;
@@ -37,7 +40,9 @@ module loader (
 
     hann_rom hann_sample (.address(read_rom_address), .clk(clk), .data(sample_buffer));
 
-    work_ram ram (.clk(clk), .address(write_ram_address), .write_enable(write_enable), .data_in(sample_buffer));
+    assign ram_address = write_ram_address;
+    assign ram_data = sample_buffer;
+    assign ram_write_enable = write_enable;
 
     always @(posedge clk) begin
     // 1. read n samples from sample_rom 
@@ -45,8 +50,10 @@ module loader (
             read_rom_address <= 0;
             rom_data_address <= 0;
             write_enable <= 0;
+            done <= 0;
         end
         else begin
+            if (write_enable && rom_data_address == `SAMPLE_DEPTH - 1) done <= 1; // last word is written this cycle
             rom_data_address <= read_rom_address;
             // 2. write each word one cycle after it was read, including the last one
             write_enable <= (rom_data_address != `SAMPLE_DEPTH - 1);
