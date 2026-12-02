@@ -22,7 +22,7 @@ module loader (
 
     reg [`SAMPLE_DATA_WIDTH-1:0] sample_buffer;
     reg [$clog2(`SAMPLE_DEPTH)-1:0] read_rom_address;
-    reg [$clog2(`SAMPLE_DEPTH)-1:0] rom_data_address; // address of the word sample_buffer holds (ROM has 1-cycle latency)
+    reg [$clog2(`SAMPLE_DEPTH)-1:0] rom_data_address; // address of the word hann_buffer holds (ROM has 1-cycle latency)
     reg write_enable;
     wire work_ram_ready;
     wire [$clog2(`SAMPLE_FFT_SIZE)-1:0] reversed_n;
@@ -32,7 +32,7 @@ module loader (
     assign work_ram_ready = (read_rom_address == `SAMPLE_DEPTH - 1);
     assign next_read_address = read_rom_address + 1;
 
-    // reverse only n (index within a frame); the upper frame bits stay put
+    // only bit reverse addresses within the same fft frame (or every 256-word block if its 256-point fft)
     bit_reversal #(.BITS($clog2(`SAMPLE_FFT_SIZE))) write_ram_address_reversed
                   (.bitfield(rom_data_address[$clog2(`SAMPLE_FFT_SIZE)-1:0]),
                    .reversed_bitfield(reversed_n));

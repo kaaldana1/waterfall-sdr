@@ -11,9 +11,6 @@
 /* verilator lint_off UNUSEDPARAM */
 package dsp_pkg;
 
-  // TODO(human): pick the pipeline's core sizes. The C version uses
-  // 8-bit unsigned I/Q from the RTL-SDR and an 8192-point FFT in doubles.
-  // The values below are placeholders so the workspace lints; replace them.
   localparam int unsigned FftN     = `SAMPLE_FFT_SIZE; // points per FFT frame, from sample_cfg.svh
   localparam int unsigned SampleW  = 8;             // raw I or Q width from the radio
   localparam int unsigned DataW    = 16;            // internal fixed-point width after windowing

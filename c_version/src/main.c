@@ -177,6 +177,7 @@ void *p_consumer_to_mif_routine(void *);
 int init_mif(int fft_points, int waterfall_rows);
 int end_mif();
 uint16_t hann_window_packed_IQ(uint16_t packed_IQ, int n, int fft_points);
+int generate_twiddle_lut(FILE *twiddle_mif, FILE *twiddle_hex, int fft_points);
 volatile int mif_index = 0;
 FILE *mif_sample_file = NULL;
 FILE *hex_file = NULL;
@@ -454,6 +455,12 @@ int init_mif(int fft_points, int waterfall_rows)
 	fprintf(hann_mif_file, "ADDRESS_RADIX=HEX;\nDATA_RADIX=HEX;\n\n");
 	fprintf(hann_mif_file, "CONTENT BEGIN\n");
 
+	FILE *twiddle_mif_file = fopen(OUTPUT_DIR "/twiddle.mif", "w");
+	FILE *twiddle_hex_file = fopen(OUTPUT_DIR "/twiddle.hex", "w");
+	if (twiddle_mif_file == NULL || twiddle_hex_file == NULL) { perror("Opening twiddle.mif/twiddle.hex"); return 1; }
+	generate_twiddle_lut(twiddle_mif_file, twiddle_hex_file, fft_points);
+	if (fclose(twiddle_mif_file) == EOF || fclose(twiddle_hex_file) == EOF) { perror("Writing twiddle.mif/twiddle.hex"); return 1; }
+
 	/* shared config for hdl_version: dsp_pkg.sv and sample_rom.sv include this */
 	FILE *cfg_file = fopen(OUTPUT_DIR "/sample_cfg.svh", "w");
 	if (cfg_file == NULL) { perror("Opening sample_cfg.svh"); return 1; }
@@ -466,7 +473,9 @@ int init_mif(int fft_points, int waterfall_rows)
 	fprintf(cfg_file, "`define SAMPLE_MIF_FILE \"" OUTPUT_DIR "/memory.mif\"\n");
 	fprintf(cfg_file, "`define SAMPLE_HEX_FILE \"" OUTPUT_DIR "/memory.hex\"\n");
 	fprintf(cfg_file, "`define SAMPLE_HANN_MIF_FILE \"" OUTPUT_DIR "/hann.mif\"\n");
-	fprintf(cfg_file, "`define SAMPLE_HANN_HEX_FILE \"" OUTPUT_DIR "/hann.hex\"\n\n");
+	fprintf(cfg_file, "`define SAMPLE_HANN_HEX_FILE \"" OUTPUT_DIR "/hann.hex\"\n");
+	fprintf(cfg_file, "`define SAMPLE_TWIDDLE_MIF_FILE \"" OUTPUT_DIR "/twiddle.mif\"\n");
+	fprintf(cfg_file, "`define SAMPLE_TWIDDLE_HEX_FILE \"" OUTPUT_DIR "/twiddle.hex\"\n\n");
 	fprintf(cfg_file, "`endif\n");
 	if (fclose(cfg_file) == EOF) { perror("Writing sample_cfg.svh"); return 1; }
     return 0;
@@ -485,6 +494,50 @@ int end_mif()
     return 0;
 }
 
+/* W_N^k = cos(2*pi*k/N) - j*sin(2*pi*k/N) for k = 0 .. N/2 - 1, one {re[7:0], im[7:0]} word per k.
+   Only depends on N (not the samples), so it is written once up front and also works for live data */
+int generate_twiddle_lut(FILE *twiddle_mif, FILE *twiddle_hex, int fft_points)
+{
+	fprintf(twiddle_mif, "WIDTH=16;\nDEPTH=%i;\n\n", fft_points / 2);
+	fprintf(twiddle_mif, "ADDRESS_RADIX=HEX;\nDATA_RADIX=HEX;\n\n");
+	fprintf(twiddle_mif, "CONTENT BEGIN\n");
+
+	uint16_t twiddle = 0;
+
+	// we only need to store half of N by virtue of its symmetry
+	//The second half of the twiddles are the negatives of the first half
+	for (int k = 0; k < fft_points/2; k++)
+	{
+		double complex w = cos(2.0 * M_PI * k / fft_points) - I * sin(2 * M_PI * k / fft_points);
+
+		//quantize creal(w) and cimag(w) to signed Q1.7 and pack them into twiddle as {re[7:0], im[7:0]}
+		//8-bit fixed-point binary representation using two's complement to represent numbers between -1.0 and 0.9921875 with a precision of 2⁻⁷
+		/*
+			• Total Width: 8 bits (fits inside a standard int8_t in C/C++).  • Resolution (Step Size): \(2^{-7} = \frac{1}{128} = 0.0078125\).
+			• Minimum Value: -1.0 (0x80 or 0b10000000).
+			• Maximum Value: \(1 - 2^{-7} = \frac{127}{128} \approx 0.9921875\) (0x7F or 0b01111111).
+			• Zero: 0.0 (0x00 or 0b00000000).
+		
+			Conversion:
+			Float to Q.17
+			Multiply the floating-point value by 2⁷ (128 or 0x80), round to the nearest integer, and clamp it to the int8_t range (-128 to 127):
+			\(\text{Q1.7}=\text{round}(\text{float\_val}\times 128)\)
+			• Example (0.5): 0.5 × 128 = 64 → 0x40 (0b01000000)
+			• Example (-0.25): -0.25 × 128 = -32 → 0xE0 (0b11100000)
+		*/
+		double real_ = creal(w);
+		double imaginary = cimag(w);
+		twiddle = ((uint16_t)(uint8_t) (int8_t)(fmin(round(real_ * 128.0), 127.0)) << 8) 
+					| 
+				  ((uint16_t)(uint8_t) (int8_t)(fmin(round(imaginary * 128.0), 127.0)));
+		fprintf(twiddle_mif, "    %X : %04X;\n", k, twiddle);
+		fprintf(twiddle_hex, "%04X\n", twiddle);
+	}
+
+	fprintf(twiddle_mif, "END;\n");
+	return 0;
+}
+
 /* same window as DSP_hann_window, applied to the two's complement I and Q of one packed word.
    w[n] <= 1, so the windowed I and Q still fit in 8 bits each */
 uint16_t hann_window_packed_IQ(uint16_t packed_IQ, int n, int fft_points)
@@ -494,6 +547,7 @@ uint16_t hann_window_packed_IQ(uint16_t packed_IQ, int n, int fft_points)
 	int8_t Q_windowed = (int8_t)round((int8_t)(packed_IQ & 0xFF) * window);
 	return ((uint16_t)(uint8_t)I_windowed << 8) | (uint8_t)Q_windowed;
 }
+
 
 void *p_read_routine(void *dev)
 {
@@ -578,6 +632,7 @@ void *p_consumer_to_mif_routine(void *device)
 			uint16_t hann_IQ = hann_window_packed_IQ(packed_IQ, mif_index % mif_fft_points, mif_fft_points);
 			fprintf(hann_mif_file, "    %X : %04X;\n", mif_index, hann_IQ);
 			fprintf(hann_hex_file, "%04X\n", hann_IQ);
+
 			mif_index++;
 		}
 
