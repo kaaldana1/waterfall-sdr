@@ -9,5 +9,9 @@ rtl/roms/fft_twiddle_rom.sv
 rtl/fft_butterfly.sv
 rtl/fft_controller.sv
 rtl/power_spectrum.sv
+rtl/power_bram.sv
 rtl/top.sv
 tb/tb_smoke.sv
+tb/tb_fft_butterfly.sv
+tb/tb_top.sv
+tb/tb_waterfall_read.sv

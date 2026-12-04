@@ -13,4 +13,5 @@ rtl/roms/fft_twiddle_rom.sv
 rtl/fft_butterfly.sv
 rtl/fft_controller.sv
 rtl/power_spectrum.sv
+rtl/power_bram.sv
 rtl/top.sv

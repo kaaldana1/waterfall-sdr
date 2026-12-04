@@ -1,6 +1,12 @@
 module top import dsp_pkg::*; (
-    input logic clk, 
-    input logic rst
+    input logic clk,
+    input logic rst,
+    // ARM reads the power bram through these (exported Avalon bridge on the lightweight HPS bridge)
+    input  logic [AvalonAddrW-1:0] avs_address,
+    input  logic avs_read,
+    output logic [31:0] avs_readdata,
+    output logic avs_readdatavalid,
+    output logic avs_waitrequest
 );
   logic [SampleAddrW-1:0] load_address;
   logic [FftLog2N-1:0] fft_address_a, fft_address_b, power_address_1, power_address_2;
@@ -9,7 +15,7 @@ module top import dsp_pkg::*; (
   logic [FftLanes-1:0] load_bank;
   logic [FftLanes-1:0][FftMaxGrowth*2-1:0] power_out_1, power_out_2;
   logic load_write_enable, fft_write_enable, power_write_enable, load_done, fft_done, power_done, flush_done;
-  logic load_start, fft_start, flush_start, bram_start, last_batch;
+  logic load_start, fft_start, flush_start, last_batch;
 
     /*
     Assume SampleAddrW = 10,
@@ -91,7 +97,8 @@ module top import dsp_pkg::*; (
     assign load_start = (current_state == LOAD);
     assign fft_start = (current_state == FFT);
     assign flush_start = (current_state == FLUSH);
-    assign bram_start = (current_state == FLUSH && power_done);
+    // the bram stores each power word the cycle it comes out, so the flush is done when power is
+    assign flush_done = power_done;
 
     // uses the log2(fftlanes) bits of the frame number to loop the one hot encoder between just
     // the available fftlanes
@@ -107,7 +114,7 @@ module top import dsp_pkg::*; (
                         .read_data_a(ram_out_a), .read_data_b(ram_out_b),
                         .done(fft_done));
 
-    power_spectrum power(.rst, .start(flush_start), .clk, .write_enable(power_write_enable) /*stays 0*/,
+    power_spectrum power(.rst, .start(flush_start), .clk, .write_enable(power_write_enable) /*bram write strobe*/,
                           .write_data_1(power_out_1), .write_data_2(power_out_2),
                           .address_1(power_address_1), .address_2(power_address_2), 
                           .read_data_1(ram_out_a), .read_data_2(ram_out_b), 
@@ -122,7 +129,10 @@ module top import dsp_pkg::*; (
                         .address_b(current_state == FLUSH ? power_address_2 : fft_address_b), .data_in_b(fft_data_b),
                         .data_out_a(ram_out_a), .data_out_b(ram_out_b));
 
-    dual_port_bram bram (.in(power_out_1), .in(power_out_2), .done(flush_done));
+    power_bram bram (.clk, .rst, .write_enable(power_write_enable),
+                     .write_data_1(power_out_1), .write_data_2(power_out_2),
+                     .done(current_state == DONE),
+                     .avs_address, .avs_read, .avs_readdata, .avs_readdatavalid, .avs_waitrequest);
 
 
 endmodule

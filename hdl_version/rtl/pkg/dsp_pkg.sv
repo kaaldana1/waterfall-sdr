@@ -32,6 +32,11 @@ package dsp_pkg;
   // This is a hardware choice, not from the recording; SampleFrames should be a multiple of it or itll break
   localparam int unsigned FftLanes = 4;
 
+  // ARM window into the power bram (Avalon word address, 2^18 words = 1 MB of the lightweight bridge)
+  // lower half = power words in {frame, bin} order, upper half = status registers
+  // fixed so the ARM reader knows where the registers are without knowing SampleDepth
+  localparam int unsigned AvalonAddrW = 18;
+
   // one work RAM word: {re, im}, each FftMaxGrowth/2 bits
   typedef struct packed {
     logic signed [FftMaxGrowth/2-1:0] re;

@@ -1,4 +1,4 @@
-odefine _GNU_SOURCE
+#define _GNU_SOURCE
 #include <rtl-sdr.h>
 #include <SDL3/SDL.h>
 #include <error.h>
@@ -29,6 +29,8 @@ Frequency resolution of an FFT
 #define GUI_WINDOW_WIDTH 800 
 #define GUI_WINDOW_HEIGHT 100
 #define GUI_TEXTURE_HEIGHT (GUI_WINDOW_HEIGHT - 1)
+
+#define FPGA_DEFAULT_FFT_SIZE 256 /* hdl_version's SAMPLE_FFT_SIZE, used by --fpga-file unless --fft_size is given */
 
 #define POOL_CAPACITY 16
 #define RB_CAPACITY 16
@@ -204,8 +206,12 @@ int gui_sdl_render_row(GUI_SDL *g, DevConfig *config, uint32_t *rgba_buffer_per_
 int gui_sdl_destroy(GUI_SDL *g);
 int gui_sdl_init(GUI_SDL *g, DevConfig *config);
 int gui_sdl_waterfall(GUI_SDL *g, DevConfig *config);
+int gui_sdl_fpga_file(GUI_SDL *g, DevConfig *config, const char *path);
+void fpga_file_db_range(const double *decibels, int frames, int bins, int row, double *min_db, double *max_db);
 
 bool get_sample_mode = false;
+bool fpga_file_mode = false;
+const char *fpga_file_path = NULL;
 
 int main(int argc, char **argv)
 {
@@ -229,6 +235,7 @@ int main(int argc, char **argv)
 		else if (strcmp(argv[i], "--tuner-gain-mode") == 0 && i + 1 < argc) { i++; config.tuner_gain_mode = atoi(argv[i]); }
 		else if (strcmp(argv[i], "--tuner-gain") == 0 && i + 1 < argc) { i++; config.tuner_gain = atoi(argv[i]); }
 		else if (strcmp(argv[i], "--fft_size") == 0 && i + 1 < argc) { i++; config.fft_size = atoi(argv[i]); }
+		else if (strcmp(argv[i], "--fpga-file") == 0 && i + 1 < argc) { i++; fpga_file_mode = true; fpga_file_path = argv[i]; }
 		else if (strcmp(argv[i], "--help") == 0)
 		{
 			printf(
@@ -242,18 +249,32 @@ int main(int argc, char **argv)
 				"  --tuner-gain-mode        0 = auto gain, 1 = manual gain (default: 1)\n"
 				"  --tuner-gain <value>     Tuner gain in tenths of dB (e.g. 400 = 40.0 dB)\n"
 				"  --fft_size <N>           FFT size (must be power of 2 and less than 16kb)\n"
+				"  --fpga-file <path>       Show waterfall.bin from the DE1-SoC instead of the dongle\n"
+				"                           (bins per row = --fft_size, default 256 in this mode)\n"
 				"Examples:\n"
 				"  ./build/waterfall\n"
 				"  ./build/waterfall --center-freq 915000000\n"
-				"  ./build/waterfall --sample-rate 2400000 --fft_size 2048\n\n"
-				
-				"  - Requires an RTL-SDR device.\n"
+				"  ./build/waterfall --sample-rate 2400000 --fft_size 2048\n"
+				"  ./build/waterfall --fpga-file waterfall.bin\n\n"
+
+				"  - Requires an RTL-SDR device (except --fpga-file).\n"
 			);
 
     exit(0);
 }
 
 		i++;
+	}
+
+	/* FPGA route: no dongle or threads, just draw the rows hdl_version/arm/waterfall_read saved */
+	if (fpga_file_mode)
+	{
+		if (config.fft_size == DEFAULT_FFT_SIZE) config.fft_size = FPGA_DEFAULT_FFT_SIZE;
+		GUI_SDL gui;
+		r = gui_sdl_init(&gui, &config);
+		if (r < 0) { return r; }
+		r = gui_sdl_fpga_file(&gui, &config, fpga_file_path);
+		exit(r < 0 ? 1 : 0);
 	}
 
 	print_waterfall_info(&config);
@@ -1042,4 +1063,107 @@ int gui_sdl_return_products(DSPProducts *products)
 	pthread_mutex_unlock(&p_mutex_dsp_rb_free);
 	if (r >= 0) sem_post(&p_sem_dsp_rb_empty); /* free queue + 1 */
 	return r;
+}
+
+/*
+==================================================
+FPGA route (--fpga-file)
+waterfall.bin from hdl_version/arm/waterfall_read:
+little-endian uint32 |X[k]|^2, one row of fft_size bins per frame, frames in order
+==================================================
+*/
+int gui_sdl_fpga_file(GUI_SDL *g, DevConfig *config, const char *path)
+{
+	int r = -1;
+	int bins = config->fft_size;
+	uint32_t *powers = NULL;
+	double *decibels = NULL;
+
+	if (bins <= 0 || bins > (SAMPLES_BUFFER_SIZE / 2)) { fprintf(stderr, "--fft_size %d does not fit the pixel buffer\n", bins); goto done; }
+
+	FILE *f = fopen(path, "rb");
+	if (f == NULL) { perror(path); goto done; }
+	fseek(f, 0, SEEK_END);
+	long file_bytes = ftell(f);
+	rewind(f);
+
+	long row_bytes = (long)bins * (long)sizeof(uint32_t);
+	if (file_bytes <= 0 || file_bytes % row_bytes != 0)
+	{
+		fprintf(stderr, "%s: %ld bytes is not a whole number of %d-bin rows (wrong --fft_size?)\n", path, file_bytes, bins);
+		fclose(f);
+		goto done;
+	}
+	int frames = (int)(file_bytes / row_bytes);
+
+	powers = malloc(file_bytes);
+	decibels = malloc((size_t)frames * bins * sizeof(double));
+	if (powers == NULL || decibels == NULL) { perror("malloc"); fclose(f); goto done; }
+	size_t n_read = fread(powers, sizeof(uint32_t), (size_t)frames * bins, f);
+	fclose(f);
+	if (n_read != (size_t)frames * bins) { fprintf(stderr, "%s: short read\n", path); goto done; }
+
+	/* hardware powers are integers, +1 keeps an empty bin at 0 dB instead of -inf */
+	for (int i = 0; i < frames * bins; i++)
+	{
+		decibels[i] = 10.0 * log10((double)powers[i] + 1.0);
+	}
+	printf("%s: %d frames x %d bins\n", path, frames, bins);
+
+	/* gui_sdl_db_to_rgba reads products->decibels, so point it at one file row at a time */
+	DSPProducts products = {0};
+	int row = 0;
+	int row_scroll_pos = 0;
+	while (running)
+	{
+		SDL_Event e;
+		while (SDL_PollEvent(&e))
+		{
+			if (e.type == SDL_EVENT_QUIT) { running = 0; break; }
+		}
+
+		/* one row per tick like the live route, then hold the picture until the window closes */
+		if (row < frames)
+		{
+			double min_db = 0.0;
+			double max_db = 0.0;
+			fpga_file_db_range(decibels, frames, bins, row, &min_db, &max_db);
+
+			products.decibels = &decibels[row * bins];
+			r = gui_sdl_db_to_rgba(config, &products, 0, rgba_pixel_buff, max_db, min_db);
+			if (r < 0) { goto done; }
+			r = gui_sdl_render_row(g, config, rgba_pixel_buff, row_scroll_pos);
+			if (r < 0) { goto done; }
+			row_scroll_pos = (row_scroll_pos + 1) % GUI_TEXTURE_HEIGHT;
+			row++;
+		}
+
+		if (!SDL_SetRenderDrawColor(g->renderer, 0, 0, 0, 255)) { r = GUI_FAILED_UPDATE_TEXTURE; goto done; }
+		if (!SDL_RenderClear(g->renderer)) { r = GUI_FAILED_UPDATE_TEXTURE; goto done; }
+		if (!SDL_RenderTexture(g->renderer, g->texture, NULL, NULL)) { r = GUI_FAILED_UPDATE_TEXTURE; goto done; }
+		if (!SDL_RenderPresent(g->renderer)) { r = GUI_FAILED_UPDATE_TEXTURE; goto done; }
+		SDL_Delay(16);
+	}
+	r = 0;
+
+	done:
+	free(powers);
+	free(decibels);
+	gui_sdl_destroy(g);
+	SDL_Quit();
+	return r;
+}
+
+/* the color scale for one row: db at or below min_db is the darkest color, at or above max_db the brightest */
+void fpga_file_db_range(const double *decibels, int frames, int bins, int row, double *min_db, double *max_db)
+{
+	/* one scale for the whole recording, so strong and weak frames stay comparable */
+	(void)row;
+	*min_db = INFINITY;
+	*max_db = -INFINITY;
+	for (int i = 0; i < frames * bins; i++)
+	{
+		*min_db = MIN(*min_db, decibels[i]);
+		*max_db = MAX(*max_db, decibels[i]);
+	}
 }
