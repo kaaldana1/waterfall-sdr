@@ -1,0 +1,17 @@
+rtl/pkg/dsp_pkg.sv
+rtl/roms/sample_rom.sv
+lib/rtl_lib/rtl_lib/bit_reversal.sv
+lib/rtl_lib/rtl_lib/unpack_re_im.sv
+rtl/roms/hann_rom.sv
+rtl/dual_port_ram.sv
+rtl/loader.sv
+rtl/roms/fft_twiddle_rom.sv
+rtl/fft_butterfly.sv
+rtl/fft_controller.sv
+rtl/power_spectrum.sv
+rtl/power_bram.sv
+rtl/top.sv
+tb/tb_smoke.sv
+tb/tb_fft_butterfly.sv
+tb/tb_top.sv
+tb/tb_waterfall_read.sv
