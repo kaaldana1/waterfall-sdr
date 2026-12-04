@@ -11,3 +11,5 @@ rtl/fft_controller.sv
 rtl/power_spectrum.sv
 rtl/top.sv
 tb/tb_smoke.sv
+tb/tb_fft_butterfly.sv
+tb/tb_top.sv
