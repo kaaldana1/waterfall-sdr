@@ -7,25 +7,35 @@
 // Sizes of the recorded samples, written by c_version --get-samples.
 `include "sample_cfg.svh"
 
-// Package constants are consumed by other modules, not here.
+// Package constants are consumed by other modules, not here
 /* verilator lint_off UNUSEDPARAM */
 package dsp_pkg;
 
-  localparam int unsigned FftN     = `SAMPLE_FFT_SIZE; // points per FFT frame, from sample_cfg.svh
-  localparam int unsigned SampleW  = 8;             // raw I or Q width from the radio
-  localparam int unsigned DataW    = 16;            // internal fixed-point width after windowing
+  localparam int unsigned FftN     = `SAMPLE_FFT_SIZE;              // points per FFT frame, from sample_cfg.svh
+  localparam int unsigned SampleWordW  = `SAMPLE_DATA_WIDTH;
+  localparam int unsigned TwiddleWordW = SampleWordW;               // {re, im} twiddle ROM word
 
   localparam int unsigned FftLog2N = $clog2(FftN);
 
-  // Recorded sample memory (output/memory.hex): one {I[7:0], Q[7:0]} word per address.
+  // Recorded sample memory (output/memory.hex): one {I[7:0], Q[7:0]} word per address
   localparam int unsigned SampleFrames = `SAMPLE_NUM_FRAMES;
   localparam int unsigned SampleDepth  = `SAMPLE_DEPTH;      // FftN * SampleFrames
-  localparam int unsigned SampleWordW  = `SAMPLE_DATA_WIDTH;
   localparam int unsigned SampleAddrW  = $clog2(SampleDepth);
 
+  localparam int unsigned FftStages = FftLog2N;
+  localparam int unsigned RawSampleW = SampleWordW / 2;             // one of I or Q from the radio
+  // {re, im} RAM word, 1 bit growth both components per stage 
+  // hann window saves 1 bit
+  localparam int unsigned FftMaxGrowth = 2 * (FftStages + RawSampleW); 
+
+  // Frames the FFT works on at once: one RAM bank + one butterfly per lane
+  // This is a hardware choice, not from the recording; SampleFrames should be a multiple of it or itll break
+  localparam int unsigned FftLanes = 4;
+
+  // one work RAM word: {re, im}, each FftMaxGrowth/2 bits
   typedef struct packed {
-    logic signed [DataW-1:0] re;
-    logic signed [DataW-1:0] im;
+    logic signed [FftMaxGrowth/2-1:0] re;
+    logic signed [FftMaxGrowth/2-1:0] im;
   } cplx_t;
 
 endpackage : dsp_pkg

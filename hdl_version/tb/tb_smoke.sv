@@ -13,7 +13,7 @@ module tb_smoke;
   initial begin
     sample.re = 1;
     sample.im = -1;
-    $display("dsp_pkg: FftN=%0d log2=%0d DataW=%0d sample=(%0d,%0d)", FftN, FftLog2N, DataW,
+    $display("dsp_pkg: FftN=%0d log2=%0d FftMaxGrowth=%0d sample=(%0d,%0d)", FftN, FftLog2N, FftMaxGrowth,
              sample.re, sample.im);
     $finish;
   end

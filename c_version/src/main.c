@@ -1,4 +1,4 @@
-#define _GNU_SOURCE
+odefine _GNU_SOURCE
 #include <rtl-sdr.h>
 #include <SDL3/SDL.h>
 #include <error.h>

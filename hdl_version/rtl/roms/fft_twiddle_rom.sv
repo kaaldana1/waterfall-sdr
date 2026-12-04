@@ -22,9 +22,9 @@ module fft_twiddle_rom
   import dsp_pkg::*; (
     input logic clk,
     input logic [FftLog2N-2:0] address,
-    output logic [SampleWordW-1:0] data
+    output logic [TwiddleWordW-1:0] data
 );
-    logic [SampleWordW-1:0] mem[FftN/2];
+    logic [TwiddleWordW-1:0] mem[FftN/2];
 
     initial $readmemh(`SAMPLE_TWIDDLE_HEX_FILE, mem);
 

@@ -40,14 +40,14 @@ module fft_controller
     input  logic rst,
     input  logic start,
     input  logic clk,
-    // port names match the RAM ports they connect to in top, one lane per frame
+    // one lane per frame
     output logic write_enable,
-    output logic [SampleFrames-1:0][SampleWordW-1:0] data_in_a,  // butterfly results -> RAM
-    output logic [SampleFrames-1:0][SampleWordW-1:0] data_in_b,
+    output logic [FftLanes-1:0][FftMaxGrowth-1:0] write_data_a, // butterfly results -> RAM
+    output logic [FftLanes-1:0][FftMaxGrowth-1:0] write_data_b,
     output logic [FftLog2N-1:0] address_a,
     output logic [FftLog2N-1:0] address_b,
-    input  logic [SampleFrames-1:0][SampleWordW-1:0] data_out_a, // RAM words -> butterflies
-    input  logic [SampleFrames-1:0][SampleWordW-1:0] data_out_b,
+    input  logic [FftLanes-1:0][FftMaxGrowth-1:0] read_data_a,  // RAM words -> butterflies
+    input  logic [FftLanes-1:0][FftMaxGrowth-1:0] read_data_b,
     output logic done
 );
 
@@ -72,7 +72,7 @@ module fft_controller
     logic [MAX_STAGES:0] block_start;
     logic [MAX_STAGES-2:0] twiddle_address;
     logic [$clog2(MAX_BUTTERFLIES)-1:0] j;
-    logic [SampleWordW-1:0] twiddle;
+    logic [TwiddleWordW-1:0] twiddle;
     logic last_block, reset_j;
 
     assign block_half = block_size / 2;
@@ -82,7 +82,7 @@ module fft_controller
     assign last_block = (block_start + block_size == num_fft_points); // last block in this stage
 
     // 10. twiddle address / exponent = butterfly_position * N / 2 ^ (s+1)
-    //     * N / 2^(s+1) is the same as << (log2(N) - 1 - s), no multiplier or divider
+    //     * N / 2^(s+1) is the same as << (log2(N) - 1 - s)
     assign twiddle_address = j << (MAX_STAGES - 1 - stage);
 
     // a and b are block_half apart inside the current block, same n for every frame
@@ -119,7 +119,7 @@ module fft_controller
             end
 
             DONE: begin
-                next_state = DONE; // stays until rst
+                if (!start) next_state = IDLE; // top dropped start, ready for the next batch
             end
 
             default: next_state = IDLE;
@@ -136,8 +136,15 @@ module fft_controller
         end
         else begin
             current_state <= next_state;
+            // counters wrap by the end of a batch, so rewind them before every new one
+            if (current_state == IDLE) begin
+                block_size <= 2;
+                block_start <= 0;
+                j <= 0;
+                stage <= 0;
+            end
             // step to the next butterfly at the end of WRITE, innermost loop first
-            if (current_state == WRITE) begin
+            else if (current_state == WRITE) begin
                 if (reset_j) begin
                     j <= 0;
                     if (last_block) begin // New stage
@@ -160,10 +167,10 @@ module fft_controller
 
     // one butterfly per frame, all fed the same twiddle since the frames run in lockstep
     generate
-        for (genvar f = 0; f < SampleFrames; f++) begin : gen_butterflies
+        for (genvar f = 0; f < FftLanes; f++) begin : gen_butterflies
             fft_butterfly butterfly(.twiddle(twiddle),
-                                    .a(data_out_a[f]), .b(data_out_b[f]),
-                                    .result_a(data_in_a[f]), .result_b(data_in_b[f]));
+                                    .complex_a(read_data_a[f]), .complex_b(read_data_b[f]),
+                                    .result_a_out(write_data_a[f]), .result_b_out(write_data_b[f]));
         end
     endgenerate
 
