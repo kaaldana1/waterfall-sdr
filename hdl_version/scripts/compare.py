@@ -16,8 +16,8 @@ Compare the RTL's power spectrum (tb_top's rtl_power.txt) against
      Bin 0 differs on purpose: main.c's DSP_iq_to_complex subtracts 127.5,
      the hardware subtracts 128, so C has an extra +0.5 DC offset.
 
-usage: compare.py --cfg ../output/sample_cfg.svh --rtl sim/build/rtl_power.txt
-                  [--c-ref sim/build/c_power.txt] [--csv sim/build/compare.csv]
+usage: compare.py --cfg sim/questa/cfg/sample_cfg.svh --rtl sim/questa/rtl_power.txt
+                  [--c-ref c_power.txt] [--csv compare.csv]
 exit status 0 = RTL matches the model and every peak matches C
 """
 import argparse

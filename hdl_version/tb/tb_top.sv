@@ -11,14 +11,14 @@
 //      produces, checking each one is written exactly once
 //   4. at DONE, reads the power_bram registers and every power word over Avalon
 //      and checks they match the tap (catches address-map / lane mix-ups)
-//   5. writes sim/build/rtl_power.txt  "frame bin re im power"  (for compare.py)
-//             sim/build/rtl_power.hex  one power word per line, frame-major
-//             sim/build/waterfall.bin  little-endian uint32 rows, same format
-//                                      arm/waterfall_read writes, so
-//                                      ./build/waterfall --fpga-file can show it
+//   5. writes rtl_power.txt  "frame bin re im power"  (for compare.py)
+//             rtl_power.hex  one power word per line, frame-major
+//             waterfall.bin  little-endian uint32 rows, same format
+//                            arm/waterfall_read writes, so
+//                            ./build/waterfall --fpga-file can show it
 //   Sizes and hex files come from sample_cfg.svh through dsp_pkg; nothing is hard coded.
-// Run         : make pipeline            (radio samples, CFG_DIR=../output)
-//               make vectors pipeline CFG_DIR=sim/vectors   (synthetic tone)
+// Run         : sim/questa:  do run.do                                  (synthetic, ../vectors)
+//                            set CFG_DIR ../../../output; do run.do     (radio samples)
 //------------------------------------------------------------------------------
 `timescale 1ns / 1ps
 `include "sample_cfg.svh"
@@ -280,7 +280,7 @@ module tb_top;
     $finish;
   end
 
-  // optional waves: make pipeline WAVES=1
+  // optional VCD dump: vsim ... +waves (run.do's WAVES 1 uses the Questa wave window instead)
   initial if ($test$plusargs("waves")) begin
     $dumpfile("tb_top.vcd");
     $dumpvars(0, tb_top);

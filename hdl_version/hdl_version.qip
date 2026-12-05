@@ -1,11 +1,10 @@
 # Add to the Quartus project (quartus/*.qsf):
 #   set_global_assignment -name QIP_FILE ../hdl_version.qip
-# Paths are relative to this .qip, so the folder can live anywhere on the Lenovo.
+# Paths are relative to this .qip, so the folder can live anywhere.
 set_global_assignment -name SEARCH_PATH [file join $::quartus(qip_path) "../output"]
 set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) "rtl/pkg/dsp_pkg.sv"]
-set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) "rtl/roms/sample_rom.sv"]
-set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) "lib/rtl_lib/rtl_lib/bit_reversal.sv"]
-set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) "lib/rtl_lib/rtl_lib/unpack_re_im.sv"]
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) "rtl/bit_reversal.sv"]
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) "rtl/unpack_re_im.sv"]
 set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) "rtl/roms/hann_rom.sv"]
 set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) "rtl/dual_port_ram.sv"]
 set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) "rtl/loader.sv"]

@@ -1,3 +1,0 @@
-[submodule "rtl_lib"]
-	path = hdl_version/lib/rtl_lib
-	url = https://github.com/kaaldana1/rtl_lib
