@@ -167,7 +167,8 @@ module fft_controller
 
     // one butterfly per frame, all fed the same twiddle since the frames run in lockstep
     generate
-        for (genvar f = 0; f < FftLanes; f++) begin : gen_butterflies
+        genvar f;
+        for (f = 0; f < FftLanes; f++) begin : gen_butterflies
             fft_butterfly butterfly(.twiddle(twiddle),
                                     .complex_a(read_data_a[f]), .complex_b(read_data_b[f]),
                                     .result_a_out(write_data_a[f]), .result_b_out(write_data_b[f]));

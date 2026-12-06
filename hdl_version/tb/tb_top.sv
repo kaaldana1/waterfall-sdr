@@ -134,7 +134,7 @@ module tb_top;
     always @(posedge clk) begin
       if (!rst && previous_state == LOAD && state == FFT && frame < SampleFrames) begin
         for (int sample_index = 0; sample_index < FftN; sample_index++) begin
-          ram_word = dut.ram.gen_banks[lane].mem[bit_reverse(sample_index)];
+          ram_word = dut.ram.gen_banks[lane].bank.mem[bit_reverse(sample_index)];
           expected_word = expected_ram_word(frame, sample_index);
           if (ram_word !== expected_word) begin
             errors++;
