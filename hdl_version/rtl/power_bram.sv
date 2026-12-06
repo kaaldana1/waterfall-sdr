@@ -27,6 +27,28 @@
         4  ROWS_WRITTEN  {batch, pair} rows written so far
     ==========================================================================================
 */
+// One write port, one read port, 1-cycle read latency. Its own module so Quartus
+// infers block RAM (a memory declared inside a generate loop is built from
+// registers instead).
+module simple_dual_port_ram #(
+    parameter int unsigned Width = 32,
+    parameter int unsigned Depth = 256
+) (
+    input  logic clk,
+    input  logic we,
+    input  logic [$clog2(Depth)-1:0] write_addr,
+    input  logic [Width-1:0] write_data,
+    input  logic [$clog2(Depth)-1:0] read_addr,
+    output logic [Width-1:0] read_data
+);
+    logic [Width-1:0] mem [Depth];
+
+    always @(posedge clk) begin
+        if (we) mem[write_addr] <= write_data;
+        read_data <= mem[read_addr];
+    end
+endmodule : simple_dual_port_ram
+
 module power_bram
   import dsp_pkg::*; (
     input  logic clk,
@@ -68,20 +90,24 @@ module power_bram
     end
 
     // one memory per {parity, lane}, every one of them written and read at the same row
-    for (genvar f = 0; f < FftLanes; f++) begin : gen_lanes
-        logic [PowerW-1:0] mem_even [Rows]; // bins 2*pair
-        logic [PowerW-1:0] mem_odd  [Rows]; // bins 2*pair + 1
+    logic row_write;
+    assign row_write = write_enable && write_row < Rows;
 
-        always @(posedge clk) begin
-            if (write_enable && write_row < Rows) mem_even[write_row[RowW-1:0]] <= write_data_1[f][PowerW-1:0];
-            even_q[f] <= mem_even[read_row];
-        end
-
-        always @(posedge clk) begin
-            if (write_enable && write_row < Rows) mem_odd[write_row[RowW-1:0]] <= write_data_2[f][PowerW-1:0];
-            odd_q[f] <= mem_odd[read_row];
-        end
+    generate
+    genvar f;
+    for (f = 0; f < FftLanes; f++) begin : gen_lanes
+        // bins 2*pair
+        simple_dual_port_ram #(.Width(PowerW), .Depth(Rows)) mem_even (
+            .clk, .we(row_write), .write_addr(write_row[RowW-1:0]), .write_data(write_data_1[f][PowerW-1:0]),
+            .read_addr(read_row), .read_data(even_q[f])
+        );
+        // bins 2*pair + 1
+        simple_dual_port_ram #(.Width(PowerW), .Depth(Rows)) mem_odd (
+            .clk, .we(row_write), .write_addr(write_row[RowW-1:0]), .write_data(write_data_2[f][PowerW-1:0]),
+            .read_addr(read_row), .read_data(odd_q[f])
+        );
     end
+    endgenerate
 
     always_ff @(posedge clk) begin
         if (rst) avs_readdatavalid <= 0;

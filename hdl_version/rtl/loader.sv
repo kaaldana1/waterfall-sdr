@@ -63,7 +63,7 @@ module loader
     assign ram_write_enable = write_enable;
 
     always @(posedge clk) begin
-    // 1. read n samples from sample_rom 
+    // 1. read n samples from hann_rom
         if (rst) begin
             read_rom_address <= 0;
             rom_data_address <= 0;

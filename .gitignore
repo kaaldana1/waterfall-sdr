@@ -4,3 +4,7 @@ build/
 *.exe
 *.a
 *.so
+
+# samples recorded by c_version --get-samples (absolute paths for one machine)
+output/*
+!output/.gitkeep

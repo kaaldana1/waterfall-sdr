@@ -8,7 +8,7 @@
 //               3. sanity check of the model against real-valued math (error <= ~1 LSB
 //                  from rounding, plus the 127/128 gain of the Q1.7 "1.0")
 //               Widths come from dsp_pkg, so it follows FftN.
-// Run         : make butterfly
+// Run         : sim/questa:  set TB tb_fft_butterfly; do run.do
 //------------------------------------------------------------------------------
 `timescale 1ns / 1ps
 

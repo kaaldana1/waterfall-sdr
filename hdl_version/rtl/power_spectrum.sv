@@ -86,7 +86,9 @@ module power_spectrum
 
     end
 
-    for (genvar f = 0; f < FftLanes; f++) begin : power
+    generate
+    genvar f;
+    for (f = 0; f < FftLanes; f++) begin : power
         assign real_1[f] = read_data_1[f][FftMaxGrowth-1:ComponentW];
         assign imag_1[f] = read_data_1[f][ComponentW-1:0];
         assign power_real_1[f] = real_1[f] * real_1[f];
@@ -99,5 +101,6 @@ module power_spectrum
         assign power_imag_2[f] = imag_2[f] * imag_2[f];
         assign write_data_2[f] = power_real_2[f] + power_imag_2[f];
     end
+    endgenerate
 endmodule
 

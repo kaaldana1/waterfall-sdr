@@ -1,11 +1,10 @@
-// Filelist for simulators/linters (Verilator, Icarus). Paths relative to hdl_version/.
+// Filelist for simulation (sim/questa/run.do reads it). Paths relative to hdl_version/.
 // Compile order: package first. Add new modules to BOTH this file and hdl_version.qip.
 +incdir+rtl/pkg
 +incdir+../output
 rtl/pkg/dsp_pkg.sv
-rtl/roms/sample_rom.sv
-lib/rtl_lib/rtl_lib/bit_reversal.sv
-lib/rtl_lib/rtl_lib/unpack_re_im.sv
+rtl/bit_reversal.sv
+rtl/unpack_re_im.sv
 rtl/roms/hann_rom.sv
 rtl/dual_port_ram.sv
 rtl/loader.sv
