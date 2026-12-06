@@ -1,4 +1,5 @@
 # Waterfall SDR: C and FPGA
+<img width="2044" height="2812" alt="image" src="https://github.com/user-attachments/assets/2f4575fa-b803-48e3-b62f-f5ad6ebe5ca2" />
 
 A waterfall (spectrogram) display for an RTL-SDR Blog V3 dongle. The DSP chain is
 **Hann window → in-place radix-2 FFT → power spectrum**, and it exists twice:
@@ -10,8 +11,7 @@ A waterfall (spectrogram) display for an RTL-SDR Blog V3 dongle. The DSP chain i
 | `output/` | Samples recorded by `c_version` (`memory.hex`, `hann.hex`, `twiddle.hex`, `sample_cfg.svh`, plus `.mif` copies). The FPGA ROMs are filled from these. |
 
 The working flow right now:
-
-![Data flow: main.c records samples, the FPGA testbench turns them into waterfall.bin, main.c --fpga-file draws it](docs/data_flow.svg)
+<img width="1364" height="437" alt="image" src="https://github.com/user-attachments/assets/e96f6e9d-3b09-47dd-84c7-20c12b7ffd32" />
 
 Running the same reader on the DE1-SoC's ARM (HPS) instead of the testbench is a stretch goal.
 
